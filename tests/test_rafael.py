@@ -97,6 +97,15 @@ class TestPersonality(unittest.TestCase):
         self.assertIn("money", prompt.lower())
         self.assertIn("1-3 sentences", prompt)
 
+    def test_system_prompt_covers_the_six_intelligences(self):
+        prompt = rafael.RAFAEL_SYSTEM_PROMPT.lower()
+        self.assertIn("critical thinking", prompt)
+        self.assertIn("emotional", prompt)
+        self.assertIn("language intelligence", prompt)
+        self.assertIn("spatial", prompt)
+        self.assertIn("social", prompt)
+        self.assertIn("decision", prompt)
+
     def test_env_defaults_point_at_groq_free_tier(self):
         cfg = rafael.ai_config_from_env()
         self.assertEqual(cfg["base_url"], rafael.DEFAULT_API_BASE_URL)

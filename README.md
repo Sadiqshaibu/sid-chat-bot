@@ -26,6 +26,14 @@ points/tasks/withdrawals. This one only chats.
   dey sell that telegram premium? 😂") and can tease them about the
   last gist. First names and gist topics only — never phone numbers,
   addresses, or anything private.
+- **Six intelligences.** Leon's prompt teaches it to use critical
+  thinking (check claims, call out false info and scams), emotional
+  intelligence (read and match the person's mood), language
+  intelligence (pidgin, slang, typos, mixed English/pidgin),
+  spatial intelligence (places, directions, distances), social
+  intelligence (read the room, welcome newcomers, calm small
+  arguments), and decision-making (weigh options out loud, then
+  recommend the best one).
 - **No rate limit:** replies are unlimited, per Sadiq's choice
   (2026-12-17). The "tired" lines still exist in the code but are
   not enforced.
