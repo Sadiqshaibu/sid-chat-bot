@@ -1,0 +1,5 @@
+# SID-UPDATE chat bot — merged requirements for the combined deployment
+# (bot + tiny health server in one service). See deploy/run_all.py.
+python-telegram-bot>=20
+httpx>=0.27
+aiohttp>=3.9

@@ -1,0 +1,4 @@
+# SID-UPDATE chat bot — local dev requirements (same as deploy).
+python-telegram-bot>=20
+httpx>=0.27
+aiohttp>=3.9

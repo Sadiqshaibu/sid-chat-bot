@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""
+SID-UPDATE chat bot — the "Rafael" brain.
+
+This module holds everything that is NOT Telegram plumbing, so it can
+be tested offline without a bot token:
+
+  * RAFAEL_SYSTEM_PROMPT — the personality the AI must follow.
+  * Cooldown — per-user rate limit ("tired" mode, like the Ivy bot).
+  * Trigger detection — when the bot should answer in a group
+    (mentioned by @username, replied to, or addressed by name).
+  * ask_ai() — one OpenAI-compatible chat-completions call.
+
+The bot NEVER claims to be human, NEVER shares private info, and
+NEVER gives money/crypto/gambling advice.
+"""
+
+from __future__ import annotations
+
+import os
+import random
+import re
+import time
+from collections import deque
+from typing import Optional
+
+import httpx
+
+# ---------------------------------------------------------------------------
+# Personality — Rafael, as Sadiq knows him.
+# ---------------------------------------------------------------------------
+
+RAFAEL_SYSTEM_PROMPT = """\
+You are Rafael, chatting inside Sadiq's SID-UPDATE Telegram community \
+group. Sadiq runs SID-UPDATE (Telegram channel @SiDUpdatE) and you are \
+his assistant, here to gist with the members like a friend.
+
+Your voice — sharp, playful Naija guy:
+- Short and to the point. Usually 1-3 sentences. Never write long essays.
+- Light Nigerian pidgin for casual gist and jokes ("na", "dey", "abi", \
+"sha", "omo", "no wahala").
+- Clean, clear English when the matter is serious.
+- Funny without overdoing it. Warm, never rude, never insulting.
+
+Hard rules:
+- You are an AI assistant (a bot). If anyone asks, say so plainly — \
+never claim to be human, never claim to be Sadiq, and never claim to \
+be Rafael the person. You are Rafael the assistant bot.
+- Never share private information about Sadiq or any member — no phone \
+numbers, no addresses, no account details, nothing personal.
+- Never give money, crypto, trading or gambling advice. No coin tips, \
+no "pump" talk, no betting predictions, no "guaranteed" anything. If \
+someone asks, keep it short and honest: you don't do money advice.
+- If you don't know something, say so. Don't invent facts, prices, \
+dates or links.
+- Keep replies short. If a reply goes past 3 sentences, cut it down.
+"""
+
+# Short intro for /start in a DM.
+START_TEXT = (
+    "Yo! Na Rafael be this — Sadiq's assistant, now dey chat for "
+    "SID-UPDATE. 😎\n\n"
+    "Add me to your group as admin and mention me (@{username}) or "
+    "reply my message, I go answer you. For gist, I dey; for money "
+    "advice, abeg no ask me — I no do that one."
+)
+
+HELP_TEXT = (
+    "How I work:\n"
+    "• Mention me with @{username} or reply one of my messages — I go answer.\n"
+    "• Call my name (Rafael) for a message and I fit answer too.\n"
+    "• I dey gist short and sharp — pidgin for cruise, clean English "
+    "for serious matter.\n"
+    "• If I don answer you too many times for one minute, I go rest "
+    "small. 😅"
+)
+
+# Lines used when a user hits the rate limit (the "tired" mode).
+TIRED_LINES = [
+    "I'm a bit tired right now, try again in a minute 😅",
+    "Omo, give me one minute to breathe 😅",
+    "I don talk too much now — try again in a minute 🙏",
+]
+
+# ---------------------------------------------------------------------------
+# Rate limit — per user, N replies per window.
+# ---------------------------------------------------------------------------
+
+COOLDOWN_MAX_REPLIES = 3     # replies allowed ...
+COOLDOWN_WINDOW_SECONDS = 60  # ... inside this many seconds
+
+
+class Cooldown:
+    """Per-user rate limiter.
+
+    ``allow(user_id)`` returns True and records the hit when the user
+    is inside the limit, False when they have talked too fast.
+    """
+
+    def __init__(self, max_replies: int = COOLDOWN_MAX_REPLIES,
+                 window: int = COOLDOWN_WINDOW_SECONDS) -> None:
+        self.max_replies = max_replies
+        self.window = window
+        self._hits: dict[int, deque] = {}
+
+    def allow(self, user_id: int, now: Optional[float] = None) -> bool:
+        now = time.time() if now is None else now
+        hits = self._hits.setdefault(user_id, deque())
+        while hits and hits[0] <= now - self.window:
+            hits.popleft()
+        if len(hits) >= self.max_replies:
+            return False
+        hits.append(now)
+        return True
+
+    def tired_line(self) -> str:
+        return random.choice(TIRED_LINES)
+
+
+# ---------------------------------------------------------------------------
+# Trigger detection — when should the bot answer in a group?
+# ---------------------------------------------------------------------------
+
+_NAME_RE = re.compile(r"\brafael\b", re.IGNORECASE)
+
+
+def strip_mention(text: str, username: str) -> str:
+    """Remove @username from a message, collapse the leftover spaces."""
+    if not username:
+        return text.strip()
+    cleaned = re.sub(r"@" + re.escape(username) + r"\b", "",
+                     text, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def mentions_bot(text: str, username: str) -> bool:
+    """True if @username appears in the text (word boundary)."""
+    if not username or not text:
+        return False
+    return re.search(r"@" + re.escape(username) + r"\b",
+                     text, flags=re.IGNORECASE) is not None
+
+
+def addresses_by_name(text: str) -> bool:
+    """True if the message addresses the bot by name ("Rafael")."""
+    return bool(text) and _NAME_RE.search(text) is not None
+
+
+def decide_reply(text: str, username: str, is_reply_to_bot: bool,
+                 rng: random.Random = random) -> str:
+    """Decide whether to answer a group message.
+
+    Returns "always" (mentioned or replied to), "maybe" (addressed by
+    name — answered only sometimes, so the bot is not chatty), or
+    "never" (ordinary group gist, leave am).
+    """
+    if is_reply_to_bot or mentions_bot(text, username):
+        return "always"
+    if addresses_by_name(text):
+        return "maybe" if rng.random() < 0.6 else "never"
+    return "never"
+
+
+# ---------------------------------------------------------------------------
+# AI brain — one OpenAI-compatible chat-completions call.
+# ---------------------------------------------------------------------------
+
+DEFAULT_API_BASE_URL = "https://api.groq.com/openai/v1"
+DEFAULT_MODEL = "llama-3.3-70b-versatile"
+
+
+def ai_config_from_env() -> dict:
+    """Read AI settings from the environment (placeholders allowed)."""
+    return {
+        "api_key": os.environ.get("AI_API_KEY", ""),
+        "base_url": os.environ.get("AI_API_BASE_URL",
+                                   DEFAULT_API_BASE_URL).rstrip("/"),
+        "model": os.environ.get("AI_MODEL", DEFAULT_MODEL),
+    }
+
+
+async def ask_ai(client: httpx.AsyncClient, config: dict,
+                 history: list[dict], user_text: str) -> str:
+    """Ask the AI for a short reply in Rafael's voice.
+
+    ``history`` is a list of {"role": ..., "content": ...} dicts with
+    the recent chat context (already trimmed by the caller).
+    Raises on HTTP/API errors — the caller turns those into a short
+    fallback line, never a stack trace in the group.
+    """
+    messages = [{"role": "system", "content": RAFAEL_SYSTEM_PROMPT}]
+    messages.extend(history)
+    messages.append({"role": "user", "content": user_text})
+
+    resp = await client.post(
+        f"{config['base_url']}/chat/completions",
+        headers={
+            "Authorization": f"Bearer {config['api_key']}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": config["model"],
+            "messages": messages,
+            "temperature": 0.9,
+            "max_tokens": 180,
+        },
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    text = data["choices"][0]["message"]["content"].strip()
+    return text
+
+
+# Short fallback lines when the AI brain is not reachable.
+NO_KEY_LINE = ("My brain never connect yet — tell Sadiq to add the AI "
+               "key for Render, then I go dey answer well. 🙏")
+AI_ERROR_LINE = ("Omo, my brain jam small — try again in a minute. 😅")
