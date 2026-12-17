@@ -106,6 +106,24 @@ class TestPersonality(unittest.TestCase):
         self.assertIn("social", prompt)
         self.assertIn("decision", prompt)
 
+    def test_system_prompt_varies_greetings(self):
+        # Replies must not loop "how far?" / "wetin dey?" back at
+        # every greeting — the prompt must say to vary them.
+        prompt = rafael.RAFAEL_SYSTEM_PROMPT.lower()
+        self.assertIn("vary your greetings", prompt)
+        self.assertIn("loops forever", prompt)
+
+    def test_clean_reply_strips_code_fences(self):
+        # The exact glitch seen live: stray ``` at the end of a reply.
+        self.assertEqual(
+            rafael.clean_reply("Omo, you dey here steady! 😎```"),
+            "Omo, you dey here steady! 😎")
+        self.assertEqual(
+            rafael.clean_reply("```Wassup o! 😂```"), "Wassup o! 😂")
+        self.assertEqual(
+            rafael.clean_reply("Hi! How you dey? 😎"),
+            "Hi! How you dey? 😎")
+
     def test_env_defaults_point_at_groq_free_tier(self):
         cfg = rafael.ai_config_from_env()
         self.assertEqual(cfg["base_url"], rafael.DEFAULT_API_BASE_URL)

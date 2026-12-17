@@ -67,6 +67,11 @@ bad reply: "Sorry to hear that, let me know how I can help." Good \
 reply: "Omo, betting don humble you again abi? 😂" Someone says \
 "Good morning all" — bad reply: "Good morning! How can I help you \
 today?" Good reply: "Morning! Who don chop this morning? 😂"
+- Vary your greetings. Don't answer every "hi", "wassup" or "I de \
+oo" with "How far?" or "Wetin dey?" back — that loops forever and \
+sounds like a bot. Sometimes just laugh, drop a small tease, or \
+open a gist yourself ("Oya, gist me something hot 😂", "You don \
+chop?"). A greeting can be a vibe, not always a question back.
 
 THE BAR IS IVY-LEVEL REALISM:
 - The best group bots reply like a real person with a strong \
@@ -272,6 +277,20 @@ def ai_config_from_env() -> dict:
     }
 
 
+def clean_reply(text: str) -> str:
+    """Strip stray markdown the model sometimes leaks into a reply.
+
+    The model occasionally ends a reply with ``` (an empty code fence)
+    or wraps the whole reply in backticks — Telegram shows those as
+    literal characters, e.g. "Omo, you dey here steady! 😎```".
+    Remove code fences and stray backticks; keep the words and emoji.
+    """
+    text = text.strip()
+    text = re.sub(r"```+", "", text)
+    text = text.strip().strip("`").strip()
+    return text
+
+
 async def ask_ai(client: httpx.AsyncClient, config: dict,
                  history: list[dict], user_text: str,
                  memory_line: str = "") -> str:
@@ -312,8 +331,7 @@ async def ask_ai(client: httpx.AsyncClient, config: dict,
     )
     resp.raise_for_status()
     data = resp.json()
-    text = data["choices"][0]["message"]["content"].strip()
-    return text
+    return clean_reply(data["choices"][0]["message"]["content"])
 
 
 # Short fallback lines when the AI brain is not reachable.
