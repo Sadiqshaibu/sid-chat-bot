@@ -115,12 +115,14 @@ class TestPersonality(unittest.TestCase):
 
     def test_system_prompt_names_sadiq_as_boss(self):
         # Leon must never forget Sadiq is his boss (oga) and Leon is
-        # his boy — and that only the real Sadiq counts.
+        # his boy — and that only the real Sadiq counts. For fun,
+        # Leon calls him Daddy.
         prompt = rafael.RAFAEL_SYSTEM_PROMPT
         self.assertIn("@SiDUpdatE_TG", prompt)
         self.assertIn("your boss", prompt.lower())
         self.assertIn("you are his boy", prompt.lower())
         self.assertIn("his word is final", prompt.lower())
+        self.assertIn("daddy", prompt.lower())
 
     def test_boss_note_only_for_sadiq_id(self):
         self.assertIn("boss", rafael.boss_note(7086579122).lower())
