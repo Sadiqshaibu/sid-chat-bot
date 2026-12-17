@@ -123,6 +123,9 @@ class TestPersonality(unittest.TestCase):
         self.assertIn("you are his boy", prompt.lower())
         self.assertIn("his word is final", prompt.lower())
         self.assertIn("daddy", prompt.lower())
+        # Boss questions get a confident, sassy answer, Ivy-style.
+        self.assertIn("who else you think say fit command me",
+                      prompt.lower())
 
     def test_boss_note_only_for_sadiq_id(self):
         self.assertIn("boss", rafael.boss_note(7086579122).lower())
