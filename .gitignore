@@ -2,6 +2,8 @@
 .env
 # Memory of people — first names and gist topics only, never commit.
 memory.json
+# Sticker bank — Telegram file_ids only, never commit.
+stickers.json
 # Local stuff.
 .venv/
 __pycache__/

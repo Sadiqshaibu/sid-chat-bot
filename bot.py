@@ -23,6 +23,16 @@ recent gist topics) in memory.json, so it can greet a returning
 friend and tease them about the last topic — like Ivy does. The
 file is gitignored; on Render free tier it resets on redeploy.
 
+Independent mind: Leon has his own opinions — he disagrees when
+someone is wrong, says no to silly requests, and calls out abnormal
+behaviour (e.g. someone spamming "hi" in a loop). A repeat tracker
+spots the same message 3 times in a row and tells the brain to call
+it out instead of answering it again.
+
+Stickers: stickers the community sends are saved to stickers.json
+(gitignored), and about 1 in 8 short casual replies go out as a
+sticker instead of text — never for questions or serious messages.
+
 Config (environment variables, see .env.example):
   BOT_TOKEN        Telegram bot token from @BotFather (required)
   AI_API_KEY       Key for the OpenAI-compatible AI service (required
@@ -57,6 +67,7 @@ from telegram.ext import (Application, CommandHandler, ContextTypes,
 
 import memory as user_memory
 import rafael
+import stickers
 
 logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
@@ -75,6 +86,14 @@ _ai_client: httpx.AsyncClient | None = None
 # Memory of people (first name, visits, last seen, recent topics).
 # Lives in memory.json next to this file; gitignored, never committed.
 _memory_store = user_memory.MemoryStore()
+
+# Repeat tracker: spots the same message 3 times in a row from one
+# user, so the bot calls it out instead of answering it again.
+_repeat_tracker = rafael.RepeatTracker()
+
+# Sticker bank: file_ids of stickers the community has sent.
+# Lives in stickers.json next to this file; gitignored, never committed.
+_sticker_bank = stickers.StickerBank()
 
 
 def _history_for(chat_id: int) -> deque:
@@ -147,6 +166,14 @@ async def on_message(update: Update,
                                      now=time.time())
     memory_line = _memory_store.memory_line(visit)
 
+    # --- Repeat call-out: same message 3 times in a row? ---
+    # Recorded for every message (answered or not), so a "hi" loop
+    # in a group is caught even before the bot is mentioned. The
+    # note goes to the brain, which calls it out like a real person.
+    repeat_note = _repeat_tracker.note(user_id, clean)
+    if repeat_note:
+        memory_line = f"{memory_line} {repeat_note}".strip()
+
     # --- Should we answer? ---
     if is_group:
         is_reply_to_bot = bool(
@@ -163,10 +190,37 @@ async def on_message(update: Update,
     # (The Cooldown class still exists in rafael.py and is tested, but
     # it is not enforced — the bot answers every trigger.)
 
+    # --- Sticker sometimes: 1 in 8 short casual replies. ---
+    # Decided BEFORE the AI call, so a sticker reply costs no Groq
+    # call. Never sticker + text together, never for questions or
+    # serious messages — only short casual gist. Empty bank = text.
+    if stickers.should_send_sticker(stickers.is_casual_reply(clean),
+                                    len(_sticker_bank) == 0):
+        file_id = _sticker_bank.pick()
+        if file_id:
+            prompt = f"{first_name}: {clean}"
+            _remember(chat.id, "user", prompt)
+            _remember(chat.id, "assistant", "[sticker]")
+            await msg.reply_sticker(sticker=file_id)
+            return
+
     # --- Ask the brain ---
     prompt = f"{first_name}: {clean}"
     reply = await _ai_reply(chat.id, prompt, memory_line=memory_line)
     await msg.reply_text(reply)
+
+
+async def on_sticker(update: Update,
+                     context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Save a sticker the community sent into the bank.
+
+    Leon reuses the community's own sticker culture — that is how a
+    real person behaves. No reply, just banking the file_id.
+    """
+    msg = update.message
+    if msg is None or msg.sticker is None:
+        return
+    _sticker_bank.add(msg.sticker.file_id)
 
 
 def build_app(token: str) -> Application:
@@ -175,6 +229,7 @@ def build_app(token: str) -> Application:
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(MessageHandler(
         filters.TEXT & ~filters.COMMAND, on_message))
+    app.add_handler(MessageHandler(filters.Sticker.ALL, on_sticker))
     return app
 
 

@@ -124,6 +124,24 @@ class TestPersonality(unittest.TestCase):
             rafael.clean_reply("Hi! How you dey? 😎"),
             "Hi! How you dey? 😎")
 
+    def test_system_prompt_covers_independent_mind(self):
+        # Leon has a will of his own: own mind, disagrees, no yes-man.
+        prompt = rafael.RAFAEL_SYSTEM_PROMPT.lower()
+        self.assertIn("independent mind", prompt)
+        self.assertIn("own mind", prompt)
+        self.assertIn("yes-man", prompt)
+        self.assertIn("disagree", prompt)
+        self.assertIn("call it out", prompt)
+
+    def test_system_prompt_minimizes_emojis(self):
+        # The model copies the examples, so the examples must be
+        # nearly emoji-free — at most one emoji in the whole prompt.
+        prompt = rafael.RAFAEL_SYSTEM_PROMPT
+        self.assertIn("most replies have no emoji", prompt.lower())
+        self.assertIn("at most one emoji", prompt.lower())
+        emojis = [c for c in prompt if ord(c) > 0x2500]
+        self.assertLessEqual(len(emojis), 1, f"emojis left: {emojis}")
+
     def test_env_defaults_point_at_groq_free_tier(self):
         cfg = rafael.ai_config_from_env()
         self.assertEqual(cfg["base_url"], rafael.DEFAULT_API_BASE_URL)
@@ -137,6 +155,53 @@ class TestPersonality(unittest.TestCase):
             example = f.read()
         self.assertIn("PASTE_YOUR_BOT_TOKEN_HERE", example)
         self.assertIn("PASTE_YOUR_AI_API_KEY_HERE", example)
+
+
+class TestRepeatTracker(unittest.TestCase):
+    def test_three_same_in_a_row_calls_it_out(self):
+        rt = rafael.RepeatTracker()
+        self.assertEqual(rt.note(1, "hi"), "")
+        self.assertEqual(rt.note(1, "hi"), "")
+        note = rt.note(1, "hi")
+        self.assertIn("3 times in a row", note)
+        self.assertIn("call it out", note)
+
+    def test_counter_resets_after_call_out(self):
+        rt = rafael.RepeatTracker()
+        rt.note(1, "hi")
+        rt.note(1, "hi")
+        rt.note(1, "hi")  # fires, counter resets
+        self.assertEqual(rt.note(1, "hi"), "")
+        self.assertEqual(rt.note(1, "hi"), "")
+        self.assertIn("3 times in a row", rt.note(1, "hi"))
+
+    def test_different_message_breaks_the_run(self):
+        rt = rafael.RepeatTracker()
+        rt.note(1, "hi")
+        rt.note(1, "hi")
+        self.assertEqual(rt.note(1, "wassup"), "")
+        self.assertEqual(rt.note(1, "hi"), "")
+        self.assertEqual(rt.note(1, "hi"), "")
+
+    def test_case_and_space_insensitive(self):
+        rt = rafael.RepeatTracker()
+        rt.note(1, "Hi")
+        rt.note(1, "HI ")
+        self.assertIn("3 times in a row", rt.note(1, " hi "))
+
+    def test_users_tracked_separately(self):
+        rt = rafael.RepeatTracker()
+        rt.note(1, "hi")
+        rt.note(1, "hi")
+        self.assertEqual(rt.note(2, "hi"), "")
+        self.assertEqual(rt.note(2, "hi"), "")
+        # User 1's third "hi" still fires.
+        self.assertIn("3 times in a row", rt.note(1, "hi"))
+
+    def test_empty_text_never_fires(self):
+        rt = rafael.RepeatTracker()
+        self.assertEqual(rt.note(1, ""), "")
+        self.assertEqual(rt.note(1, "   "), "")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,21 @@ points/tasks/withdrawals. This one only chats.
   intelligence (read the room, welcome newcomers, calm small
   arguments), and decision-making (weigh options out loud, then
   recommend the best one).
+- **It has a will of its own.** Leon is not a yes-man: he disagrees
+  when someone is wrong (with the reason), says no to silly or wrong
+  requests, and says what he actually thinks — blunt is fine, cruel
+  is not. If someone repeats the same message over and over or spams
+  greetings, he calls it out like a real person ("Omo, you don greet
+  me five times now — wetin you want sef?") instead of answering it
+  again the same way.
+- **Few emojis.** Most replies have no emoji at all; at most one,
+  and only when it really adds something. Never an emoji in every
+  reply.
+- **Stickers, sometimes.** Stickers the community sends are saved
+  into a bank, and about 1 in 8 short casual replies go out as a
+  sticker instead of text — never sticker + text together, never for
+  questions or serious messages. To seed the bank, send Leon some
+  stickers in DM (or in the group — any sticker he sees gets saved).
 - **No rate limit:** replies are unlimited, per Sadiq's choice
   (2026-12-17). The "tired" lines still exist in the code but are
   not enforced.
@@ -46,10 +61,13 @@ points/tasks/withdrawals. This one only chats.
 | File | Wetin e be |
 |---|---|
 | `bot.py` | Telegram side (python-telegram-bot v20+, async). |
-| `rafael.py` | The brain: Rafael's personality, AI call, rate limit, trigger rules. Testable offline. |
+| `rafael.py` | The brain: Rafael's personality, AI call, rate limit, trigger rules, repeat tracker. Testable offline. |
 | `memory.py` | Memory of people: visits, last seen, recent topics (JSON file). Testable offline. |
+| `stickers.py` | Sticker bank: file_ids the community sent, 1-in-8 sticker replies, casual-reply guard. Testable offline. |
 | `memory.json` | The memory itself — created at runtime, gitignored, never commit it. |
+| `stickers.json` | The sticker bank itself — created at runtime, gitignored, never commit it. |
 | `tests/test_rafael.py` | Offline unit tests for the brain (no token, no network). |
+| `tests/test_stickers.py` | Offline unit tests for the sticker bank and sticker decision. |
 | `tests/test_memory.py` | Offline unit tests for the memory store. |
 | `requirements.txt` | Python packages for local run. |
 | `deploy/run_all.py` | Launcher for Render: tiny health server + bot subprocess. |
@@ -182,3 +200,7 @@ python -m unittest discover -s tests -v
    polite.
 7. Chat with it, wait over an hour, say "Hi" → it should greet you
    like a returning friend and may tease you about the last gist.
+8. Say "hi" three times in a row → on the third one it should call
+   you out instead of greeting you again.
+9. Send it some stickers in DM → about 1 in 8 short casual replies
+   after that should come back as a sticker instead of text.
