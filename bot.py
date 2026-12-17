@@ -165,6 +165,11 @@ async def on_message(update: Update,
     visit = _memory_store.note_visit(user_id, first_name, clean,
                                      now=time.time())
     memory_line = _memory_store.memory_line(visit)
+    # Sadiq is the boss (oga); Leon is his boy. Only the real Sadiq
+    # (by user id, not by name) gets the boss note.
+    boss = rafael.boss_note(user_id)
+    if boss:
+        memory_line = f"{memory_line}\n{boss}" if memory_line else boss
 
     # --- Repeat call-out: same message 3 times in a row? ---
     # Recorded for every message (answered or not), so a "hi" loop
