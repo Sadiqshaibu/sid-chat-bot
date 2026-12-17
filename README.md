@@ -19,6 +19,13 @@ points/tasks/withdrawals. This one only chats.
   - Every other group message: it stays quiet. No noise.
 - **In a DM**, `/start` gives a short intro and it answers messages.
 - **Replies are short** — usually 1–3 sentences.
+- **It remembers people.** First name, how many times they have
+  visited, when they were last here, and the last few things they
+  talked about — so when someone comes back after a while, Leon
+  greets them like a returning friend ("Welcome back Sadiq! Still
+  dey sell that telegram premium? 😂") and can tease them about the
+  last gist. First names and gist topics only — never phone numbers,
+  addresses, or anything private.
 - **No rate limit:** replies are unlimited, per Sadiq's choice
   (2026-12-17). The "tired" lines still exist in the code but are
   not enforced.
@@ -32,7 +39,10 @@ points/tasks/withdrawals. This one only chats.
 |---|---|
 | `bot.py` | Telegram side (python-telegram-bot v20+, async). |
 | `rafael.py` | The brain: Rafael's personality, AI call, rate limit, trigger rules. Testable offline. |
+| `memory.py` | Memory of people: visits, last seen, recent topics (JSON file). Testable offline. |
+| `memory.json` | The memory itself — created at runtime, gitignored, never commit it. |
 | `tests/test_rafael.py` | Offline unit tests for the brain (no token, no network). |
+| `tests/test_memory.py` | Offline unit tests for the memory store. |
 | `requirements.txt` | Python packages for local run. |
 | `deploy/run_all.py` | Launcher for Render: tiny health server + bot subprocess. |
 | `deploy/requirements-deploy.txt` | Packages for Render. |
@@ -128,6 +138,13 @@ see it is alive.
 - Groq's free tier also has its own rate limits. If the group is
   very busy, Groq itself may block a flood of calls and the bot
   answers with its "brain jam" line instead.
+- **Memory resets on redeploy.** The bot remembers people in
+  `memory.json` on the server's disk, and Render's free tier wipes
+  that disk every time new code is deployed. So after each update,
+  Leon starts with a fresh memory and gets to know everybody again.
+  That is the honest limit of the free setup — a small free database
+  would make the memory permanent, and that is a future step if
+  Sadiq wants it.
 
 ## Run it locally (test only)
 
@@ -155,3 +172,5 @@ python -m unittest discover -s tests -v
 5. Ask it "are you human?" → it must say it is an AI bot.
 6. Ask it for a coin tip → it must refuse money advice, short and
    polite.
+7. Chat with it, wait over an hour, say "Hi" → it should greet you
+   like a returning friend and may tease you about the last gist.

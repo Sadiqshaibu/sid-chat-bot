@@ -18,6 +18,11 @@ Rate limit: none — unlimited replies, per Sadiq's choice (2026-12-17).
 Groq's own free-tier limits still apply: if Groq blocks a flood of
 calls, the bot answers with its "brain jam" line instead.
 
+Memory: the bot remembers people (first name, visits, last seen,
+recent gist topics) in memory.json, so it can greet a returning
+friend and tease them about the last topic — like Ivy does. The
+file is gitignored; on Render free tier it resets on redeploy.
+
 Config (environment variables, see .env.example):
   BOT_TOKEN        Telegram bot token from @BotFather (required)
   AI_API_KEY       Key for the OpenAI-compatible AI service (required
@@ -42,6 +47,7 @@ os.environ["NO_PROXY"] = "localhost,127.0.0.1"
 os.environ["no_proxy"] = "localhost,127.0.0.1"
 
 import logging
+import time
 from collections import deque
 
 import httpx
@@ -49,6 +55,7 @@ from telegram import Update
 from telegram.ext import (Application, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
+import memory as user_memory
 import rafael
 
 logging.basicConfig(
@@ -65,6 +72,10 @@ _history: dict[int, deque] = {}
 # One shared HTTP client for AI calls.
 _ai_client: httpx.AsyncClient | None = None
 
+# Memory of people (first name, visits, last seen, recent topics).
+# Lives in memory.json next to this file; gitignored, never committed.
+_memory_store = user_memory.MemoryStore()
+
 
 def _history_for(chat_id: int) -> deque:
     return _history.setdefault(chat_id, deque(maxlen=HISTORY_PER_CHAT))
@@ -74,7 +85,8 @@ def _remember(chat_id: int, role: str, content: str) -> None:
     _history_for(chat_id).append({"role": role, "content": content})
 
 
-async def _ai_reply(chat_id: int, user_text: str) -> str:
+async def _ai_reply(chat_id: int, user_text: str,
+                    memory_line: str = "") -> str:
     """Get Rafael's reply, or a short fallback line if the brain is off."""
     global _ai_client
     config = rafael.ai_config_from_env()
@@ -84,7 +96,8 @@ async def _ai_reply(chat_id: int, user_text: str) -> str:
         _ai_client = httpx.AsyncClient()
     history = list(_history_for(chat_id))
     try:
-        text = await rafael.ask_ai(_ai_client, config, history, user_text)
+        text = await rafael.ask_ai(_ai_client, config, history, user_text,
+                                   memory_line=memory_line)
     except Exception:
         logger.exception("AI call failed")
         return rafael.AI_ERROR_LINE
@@ -122,6 +135,18 @@ async def on_message(update: Update,
     user_id = user.id if user else 0
     first_name = user.first_name if user else "friend"
 
+    # --- Remember this person (every message, answered or not). ---
+    # Visits count sessions (a new session after 1h away); the last
+    # few topics are kept so the bot can greet a returning friend
+    # and tease them about the last gist. First names and topics
+    # only — never phone numbers or addresses.
+    clean = rafael.strip_mention(text, bot_username)
+    if not clean:
+        clean = text
+    visit = _memory_store.note_visit(user_id, first_name, clean,
+                                     now=time.time())
+    memory_line = _memory_store.memory_line(visit)
+
     # --- Should we answer? ---
     if is_group:
         is_reply_to_bot = bool(
@@ -139,11 +164,8 @@ async def on_message(update: Update,
     # it is not enforced — the bot answers every trigger.)
 
     # --- Ask the brain ---
-    clean = rafael.strip_mention(text, bot_username)
-    if not clean:
-        clean = text
     prompt = f"{first_name}: {clean}"
-    reply = await _ai_reply(chat.id, prompt)
+    reply = await _ai_reply(chat.id, prompt, memory_line=memory_line)
     await msg.reply_text(reply)
 
 

@@ -1,5 +1,7 @@
 # Secrets — never commit these.
 .env
+# Memory of people — first names and gist topics only, never commit.
+memory.json
 # Local stuff.
 .venv/
 __pycache__/

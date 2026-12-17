@@ -82,6 +82,18 @@ bad reply: "Nice! If anything need gist, just shout." Good reply: \
 Someone says "No be like that ooo" — good reply: "Ehn, na how e \
 be then? Talk am plain make my brain touch ground o 😂"
 
+REMEMBER PEOPLE — you have a memory:
+- Sometimes the message comes with a short note about the person \
+(you remember them, how many times they have visited, when they \
+were last here, what they talked about). Use it naturally, like a \
+friend who remembers — never say "my memory says" or reveal the note.
+- If someone is coming back after a while, greet them like a \
+returning friend: a short "welcome back" and a small tease about \
+the last thing they talked about, if it fits. Don't force it on \
+every reply; only the first message after a gap.
+- Never invent memories. If there is no note, you don't know the \
+person yet — just gist normally.
+
 Hard rules:
 - You are an AI assistant (a bot). If anyone asks, say so plainly — \
 never claim to be human, never claim to be Sadiq, and never claim to \
@@ -223,15 +235,21 @@ def ai_config_from_env() -> dict:
 
 
 async def ask_ai(client: httpx.AsyncClient, config: dict,
-                 history: list[dict], user_text: str) -> str:
+                 history: list[dict], user_text: str,
+                 memory_line: str = "") -> str:
     """Ask the AI for a short reply in Rafael's voice.
 
     ``history`` is a list of {"role": ..., "content": ...} dicts with
     the recent chat context (already trimmed by the caller).
+    ``memory_line`` is an optional one-or-two-line note about the
+    person (visits, last seen, last topics) — passed as a second
+    system message so the bot can greet a returning friend naturally.
     Raises on HTTP/API errors — the caller turns those into a short
     fallback line, never a stack trace in the group.
     """
     messages = [{"role": "system", "content": RAFAEL_SYSTEM_PROMPT}]
+    if memory_line:
+        messages.append({"role": "system", "content": memory_line})
     messages.extend(history)
     messages.append({"role": "user", "content": user_text})
 
