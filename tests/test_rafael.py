@@ -13,6 +13,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import httpx  # noqa: E402
 import rafael  # noqa: E402
 
 
@@ -221,6 +222,106 @@ class TestRepeatTracker(unittest.TestCase):
         rt = rafael.RepeatTracker()
         self.assertEqual(rt.note(1, ""), "")
         self.assertEqual(rt.note(1, "   "), "")
+
+
+class TestAskAiRetry(unittest.IsolatedAsyncioTestCase):
+    """ask_ai retries once on Groq 429s, and only on 429s."""
+
+    def _config(self):
+        return {"api_key": "test-key",
+                "base_url": "https://example.invalid",
+                "model": "test-model"}
+
+    def _ok(self, text="Wassup!"):
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": text}}]},
+            request=self._request())
+
+    def _error(self, status, headers=None):
+        # A real httpx.Response, so raise_for_status() behaves
+        # exactly like it does against the live API.
+        return httpx.Response(status, headers=headers or {},
+                              request=self._request())
+
+    @staticmethod
+    def _request():
+        # raise_for_status() needs a request attached to the response.
+        return httpx.Request("POST", "https://example.invalid/v1")
+
+    async def test_429_then_success_retries_once(self):
+        client = _FakeClient([self._error(429), self._ok()])
+        sleep = _FakeSleep()
+        reply = await rafael.ask_ai(
+            client, self._config(), [], "Sadiq: hi", sleep=sleep)
+        self.assertEqual(reply, "Wassup!")
+        self.assertEqual(client.posts, 2)
+        # No Retry-After header -> the 20s default wait.
+        self.assertEqual(sleep.waits, [20.0])
+
+    async def test_429_uses_retry_after_header(self):
+        client = _FakeClient(
+            [self._error(429, {"retry-after": "5"}), self._ok()])
+        sleep = _FakeSleep()
+        await rafael.ask_ai(
+            client, self._config(), [], "Sadiq: hi", sleep=sleep)
+        self.assertEqual(sleep.waits, [5.0])
+
+    async def test_429_caps_retry_after_at_60s(self):
+        client = _FakeClient(
+            [self._error(429, {"retry-after": "120"}), self._ok()])
+        sleep = _FakeSleep()
+        await rafael.ask_ai(
+            client, self._config(), [], "Sadiq: hi", sleep=sleep)
+        self.assertEqual(sleep.waits, [60.0])
+
+    async def test_429_twice_raises(self):
+        client = _FakeClient([self._error(429), self._error(429)])
+        sleep = _FakeSleep()
+        with self.assertRaises(httpx.HTTPStatusError):
+            await rafael.ask_ai(
+                client, self._config(), [], "Sadiq: hi", sleep=sleep)
+        self.assertEqual(client.posts, 2)
+        self.assertEqual(sleep.waits, [20.0])  # waited once, then gave up
+
+    async def test_500_raises_immediately_without_retry(self):
+        client = _FakeClient([self._error(500)])
+        sleep = _FakeSleep()
+        with self.assertRaises(httpx.HTTPStatusError):
+            await rafael.ask_ai(
+                client, self._config(), [], "Sadiq: hi", sleep=sleep)
+        self.assertEqual(client.posts, 1)
+        self.assertEqual(sleep.waits, [])  # never waited, never retried
+
+    async def test_success_first_try_never_waits(self):
+        client = _FakeClient([self._ok()])
+        sleep = _FakeSleep()
+        reply = await rafael.ask_ai(
+            client, self._config(), [], "Sadiq: hi", sleep=sleep)
+        self.assertEqual(reply, "Wassup!")
+        self.assertEqual(client.posts, 1)
+        self.assertEqual(sleep.waits, [])
+
+
+class _FakeClient:
+    """Minimal stand-in for httpx.AsyncClient: returns canned responses."""
+
+    def __init__(self, responses):
+        self._responses = list(responses)
+        self.posts = 0
+
+    async def post(self, *args, **kwargs):
+        self.posts += 1
+        return self._responses.pop(0)
+
+
+class _FakeSleep:
+    """Records waits instead of actually sleeping."""
+
+    def __init__(self):
+        self.waits = []
+
+    async def __call__(self, seconds):
+        self.waits.append(seconds)
 
 
 if __name__ == "__main__":

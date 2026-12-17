@@ -162,8 +162,9 @@ see it is alive.
   every ~10 minutes** (Rafael runs one from his side). The bot still
   needs the ping because polling alone does not count as web traffic.
 - Groq's free tier also has its own rate limits. If the group is
-  very busy, Groq itself may block a flood of calls and the bot
-  answers with its "brain jam" line instead.
+  very busy, Groq itself may block a flood of calls — the bot now
+  retries once after waiting (Retry-After header, capped at 60s, or
+  20s by default) before answering with its "brain jam" line.
 - **Memory resets on redeploy.** The bot remembers people in
   `memory.json` on the server's disk, and Render's free tier wipes
   that disk every time new code is deployed. So after each update,

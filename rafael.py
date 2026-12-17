@@ -20,6 +20,7 @@ NEVER gives money/crypto/gambling advice.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import random
 import re
@@ -397,7 +398,8 @@ def clean_reply(text: str) -> str:
 
 async def ask_ai(client: httpx.AsyncClient, config: dict,
                  history: list[dict], user_text: str,
-                 memory_line: str = "") -> str:
+                 memory_line: str = "",
+                 sleep=asyncio.sleep) -> str:
     """Ask the AI for a short reply in Rafael's voice.
 
     ``history`` is a list of {"role": ..., "content": ...} dicts with
@@ -405,8 +407,15 @@ async def ask_ai(client: httpx.AsyncClient, config: dict,
     ``memory_line`` is an optional one-or-two-line note about the
     person (visits, last seen, last topics) — passed as a second
     system message so the bot can greet a returning friend naturally.
+    ``sleep`` is the wait function used before a retry (asyncio.sleep
+    in production; injectable so unit tests run fast).
     Raises on HTTP/API errors — the caller turns those into a short
     fallback line, never a stack trace in the group.
+
+    Groq's free tier rate-limits (429) when the group is busy. On a
+    429 the exact same request is retried once, after waiting for
+    the Retry-After header (capped at 60s) or 20s if the header is
+    absent. Any other error raises immediately, with no retry.
     """
     messages = [{"role": "system", "content": RAFAEL_SYSTEM_PROMPT}]
     if memory_line:
@@ -414,28 +423,59 @@ async def ask_ai(client: httpx.AsyncClient, config: dict,
     messages.extend(history)
     messages.append({"role": "user", "content": user_text})
 
-    resp = await client.post(
-        f"{config['base_url']}/chat/completions",
-        headers={
-            "Authorization": f"Bearer {config['api_key']}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "model": config["model"],
-            "messages": messages,
-            "temperature": 0.9,
-            # 1024, not 180: gpt-oss-120b is a reasoning model and its
-            # hidden reasoning tokens count toward this budget. With
-            # 180 the reply came back empty or cut off mid-sentence
-            # whenever the model reasoned a lot (e.g. on sad news).
-            # The prompt still keeps visible replies to 1-3 sentences.
-            "max_tokens": 1024,
-        },
-        timeout=30.0,
-    )
-    resp.raise_for_status()
+    payload = {
+        "model": config["model"],
+        "messages": messages,
+        "temperature": 0.9,
+        # 1024, not 180: gpt-oss-120b is a reasoning model and its
+        # hidden reasoning tokens count toward this budget. With
+        # 180 the reply came back empty or cut off mid-sentence
+        # whenever the model reasoned a lot (e.g. on sad news).
+        # The prompt still keeps visible replies to 1-3 sentences.
+        "max_tokens": 1024,
+    }
+
+    async def _post() -> httpx.Response:
+        return await client.post(
+            f"{config['base_url']}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {config['api_key']}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=30.0,
+        )
+
+    resp = await _post()
+    try:
+        resp.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        if exc.response is None or exc.response.status_code != 429:
+            raise
+        # One retry, after the server's suggested wait (or 20s).
+        await sleep(_retry_wait_seconds(exc.response))
+        resp = await _post()
+        resp.raise_for_status()  # retry failed too — raise as before
     data = resp.json()
     return clean_reply(data["choices"][0]["message"]["content"])
+
+
+# How long to wait before retrying a 429, in seconds.
+RETRY_AFTER_DEFAULT_SECONDS = 20
+RETRY_AFTER_MAX_SECONDS = 60
+
+
+def _retry_wait_seconds(resp: httpx.Response) -> float:
+    """Wait before retrying a 429, from Retry-After if present.
+
+    Uses the response's Retry-After header (seconds), capped at 60.
+    Falls back to 20 seconds when the header is missing or invalid.
+    """
+    try:
+        wait = float(resp.headers.get("retry-after", ""))
+    except (TypeError, ValueError):
+        return float(RETRY_AFTER_DEFAULT_SECONDS)
+    return min(max(wait, 0.0), float(RETRY_AFTER_MAX_SECONDS))
 
 
 # Short fallback lines when the AI brain is not reachable.
