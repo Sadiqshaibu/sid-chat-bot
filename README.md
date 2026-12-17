@@ -63,7 +63,7 @@ options — pick one:
 2. **API Keys** → **Create API Key** → copy it.
 3. Defaults already point here:
    `AI_API_BASE_URL=https://api.groq.com/openai/v1`,
-   `AI_MODEL=llama-3.3-70b-versatile`.
+   `AI_MODEL=openai/gpt-oss-120b`.
    (Groq free tier has rate limits — plenty for a small group. If a
    model name stops working, check
    https://console.groq.com/docs/models and update `AI_MODEL`.)
@@ -101,7 +101,7 @@ see it is alive.
    - `AI_API_KEY` — the Groq (or OpenRouter) key
    - `AI_API_BASE_URL` — `https://api.groq.com/openai/v1` (already
      in render.yaml as a default; change only if you use OpenRouter)
-   - `AI_MODEL` — `llama-3.3-70b-versatile` (same — default is in
+   - `AI_MODEL` — `openai/gpt-oss-120b` (same — default is in
      render.yaml)
 4. Tap **Deploy**. When it shows **Live** 🟢, copy the address
    (like `https://sid-chat-bot.onrender.com`).

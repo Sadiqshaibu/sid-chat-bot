@@ -22,7 +22,7 @@ Config (environment variables, see .env.example):
   AI_API_KEY       Key for the OpenAI-compatible AI service (required
                    for real replies; without it the bot says so)
   AI_API_BASE_URL  Default: Groq https://api.groq.com/openai/v1
-  AI_MODEL         Default: llama-3.3-70b-versatile
+  AI_MODEL         Default: openai/gpt-oss-120b
 
 Run:  python bot.py
 """

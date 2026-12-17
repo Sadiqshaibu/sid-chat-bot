@@ -166,7 +166,7 @@ def decide_reply(text: str, username: str, is_reply_to_bot: bool,
 # ---------------------------------------------------------------------------
 
 DEFAULT_API_BASE_URL = "https://api.groq.com/openai/v1"
-DEFAULT_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_MODEL = "openai/gpt-oss-120b"
 
 
 def ai_config_from_env() -> dict:
