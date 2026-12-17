@@ -7,6 +7,9 @@ be tested offline without a bot token:
 
   * RAFAEL_SYSTEM_PROMPT — the personality the AI must follow.
   * Cooldown — per-user rate limit ("tired" mode, like the Ivy bot).
+    NOTE: not currently enforced — Sadiq asked for unlimited replies
+    (2026-12-17), so bot.py does not call it. Kept for tests and in
+    case the limit is wanted back later.
   * Trigger detection — when the bot should answer in a group
     (mentioned by @username, replied to, or addressed by name).
   * ask_ai() — one OpenAI-compatible chat-completions call.
