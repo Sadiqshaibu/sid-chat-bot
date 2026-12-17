@@ -117,13 +117,16 @@ TIRED_LINES = [
     "I'm a bit tired right now, try again in a minute 😅",
     "Omo, give me one minute to breathe 😅",
     "I don talk too much now — try again in a minute 🙏",
+    "Abeg, make I catch my breath small — one minute 😅",
+    "Omo, my mouth don tire — give me one minute 🙏",
+    "Chai, you dey fire me questions non-stop 😅 one minute abeg",
 ]
 
 # ---------------------------------------------------------------------------
 # Rate limit — per user, N replies per window.
 # ---------------------------------------------------------------------------
 
-COOLDOWN_MAX_REPLIES = 3     # replies allowed ...
+COOLDOWN_MAX_REPLIES = 8     # replies allowed ...
 COOLDOWN_WINDOW_SECONDS = 60  # ... inside this many seconds
 
 

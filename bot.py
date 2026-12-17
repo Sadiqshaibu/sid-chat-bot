@@ -14,8 +14,9 @@ How it answers in a group:
 
 DMs: /start gives a short intro. In a DM the bot answers any message.
 
-Rate limit: max 3 AI replies per user per 60 seconds. Past that, the
-bot says it is tired and skips the AI call (like the Ivy bot).
+Rate limit: none — unlimited replies, per Sadiq's choice (2026-12-17).
+Groq's own free-tier limits still apply: if Groq blocks a flood of
+calls, the bot answers with its "brain jam" line instead.
 
 Config (environment variables, see .env.example):
   BOT_TOKEN        Telegram bot token from @BotFather (required)
@@ -60,9 +61,6 @@ logger = logging.getLogger("sid-chat-bot")
 # (Last 6 messages only — the bot has short memory on purpose.)
 HISTORY_PER_CHAT = 6
 _history: dict[int, deque] = {}
-
-# One shared cooldown for everybody.
-_cooldown = rafael.Cooldown()
 
 # One shared HTTP client for AI calls.
 _ai_client: httpx.AsyncClient | None = None
@@ -136,10 +134,9 @@ async def on_message(update: Update,
             return  # ordinary gist — stay quiet
     # In a DM, every message gets an answer.
 
-    # --- Rate limit ("tired" mode) ---
-    if not _cooldown.allow(user_id):
-        await msg.reply_text(_cooldown.tired_line())
-        return
+    # --- No rate limit: Sadiq wants unlimited replies. ---
+    # (The Cooldown class still exists in rafael.py and is tested, but
+    # it is not enforced — the bot answers every trigger.)
 
     # --- Ask the brain ---
     clean = rafael.strip_mention(text, bot_username)

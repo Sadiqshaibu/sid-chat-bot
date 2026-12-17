@@ -19,7 +19,7 @@ points/tasks/withdrawals. This one only chats.
   - Every other group message: it stays quiet. No noise.
 - **In a DM**, `/start` gives a short intro and it answers messages.
 - **Replies are short** — usually 1–3 sentences.
-- **Tired mode:** if the same user gets more than **3 AI replies in
+- **Tired mode:** if the same user gets more than **8 AI replies in
   60 seconds**, the bot says *"I'm a bit tired right now, try again
   in a minute 😅"* and skips the AI call (same idea as the Ivy bot).
 - **It never claims to be human.** If asked, it says it is an AI
@@ -126,7 +126,7 @@ see it is alive.
   every ~10 minutes** (Rafael runs one from his side). The bot still
   needs the ping because polling alone does not count as web traffic.
 - Groq's free tier also has its own rate limits. If the group is
-  very busy, the bot's own cooldown (3 replies per user per minute)
+  very busy, the bot's own cooldown (8 replies per user per minute)
   keeps usage small.
 
 ## Run it locally (test only)
