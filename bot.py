@@ -19,9 +19,10 @@ Groq's own free-tier limits still apply: if Groq blocks a flood of
 calls, the bot answers with its "brain jam" line instead.
 
 Memory: the bot remembers people (first name, visits, last seen,
-recent gist topics) in memory.json, so it can greet a returning
-friend and tease them about the last topic — like Ivy does. The
-file is gitignored; on Render free tier it resets on redeploy.
+recent gist topics) in ONE brain — a Redis store (see brain.py)
+when REDIS_URL is set, so memory never resets on redeploy. Without
+REDIS_URL it falls back to memory.json on disk, exactly as before
+(and that file still wipes on Render's free tier at redeploy).
 
 Independent mind: Leon has his own opinions — he disagrees when
 someone is wrong, says no to silly requests, and calls out abnormal
@@ -29,9 +30,10 @@ behaviour (e.g. someone spamming "hi" in a loop). A repeat tracker
 spots the same message 3 times in a row and tells the brain to call
 it out instead of answering it again.
 
-Stickers: stickers the community sends are saved to stickers.json
-(gitignored), and about 1 in 8 short casual replies go out as a
-sticker instead of text — never for questions or serious messages.
+Stickers: stickers the community sends are saved to the same Redis
+brain (``leon:stickers``), or to stickers.json when there is no
+Redis — and about 1 in 8 short casual replies go out as a sticker
+instead of text — never for questions or serious messages.
 
 Config (environment variables, see .env.example):
   BOT_TOKEN        Telegram bot token from @BotFather (required)
@@ -39,6 +41,10 @@ Config (environment variables, see .env.example):
                    for real replies; without it the bot says so)
   AI_API_BASE_URL  Default: Groq https://api.groq.com/openai/v1
   AI_MODEL         Default: openai/gpt-oss-120b
+  REDIS_URL        URL of the Redis brain (Render Key Value).
+                   When set, ALL memory (people + stickers) lives in
+                   Redis and never resets. When unset, the JSON files
+                   are used instead.
 
 Run:  python bot.py
 """
@@ -66,6 +72,7 @@ from telegram.ext import (Application, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
 import memory as user_memory
+import brain
 import rafael
 import stickers
 
@@ -83,17 +90,23 @@ _history: dict[int, deque] = {}
 # One shared HTTP client for AI calls.
 _ai_client: httpx.AsyncClient | None = None
 
+# ONE brain: all memory (people + stickers) lives in Redis when
+# REDIS_URL is set, and never resets on redeploy. Without it, the
+# JSON files are used exactly as before. The client is created once
+# at startup; from_url does not connect yet, so this never blocks.
+_redis_client = brain.create_client()
+
 # Memory of people (first name, visits, last seen, recent topics).
-# Lives in memory.json next to this file; gitignored, never committed.
-_memory_store = user_memory.MemoryStore()
+# Redis brain when REDIS_URL is set, else memory.json on disk.
+_memory_store = user_memory.MemoryStore(redis_client=_redis_client)
 
 # Repeat tracker: spots the same message 3 times in a row from one
 # user, so the bot calls it out instead of answering it again.
 _repeat_tracker = rafael.RepeatTracker()
 
 # Sticker bank: file_ids of stickers the community has sent.
-# Lives in stickers.json next to this file; gitignored, never committed.
-_sticker_bank = stickers.StickerBank()
+# Same Redis brain when REDIS_URL is set, else stickers.json.
+_sticker_bank = stickers.StickerBank(redis_client=_redis_client)
 
 
 def _history_for(chat_id: int) -> deque:
@@ -162,8 +175,8 @@ async def on_message(update: Update,
     clean = rafael.strip_mention(text, bot_username)
     if not clean:
         clean = text
-    visit = _memory_store.note_visit(user_id, first_name, clean,
-                                     now=time.time())
+    visit = await _memory_store.note_visit(user_id, first_name, clean,
+                                           now=time.time())
     memory_line = _memory_store.memory_line(visit)
     # Sadiq is the boss (oga); Leon is his boy. Only the real Sadiq
     # (by user id, not by name) gets the boss note.
@@ -200,8 +213,8 @@ async def on_message(update: Update,
     # call. Never sticker + text together, never for questions or
     # serious messages — only short casual gist. Empty bank = text.
     if stickers.should_send_sticker(stickers.is_casual_reply(clean),
-                                    len(_sticker_bank) == 0):
-        file_id = _sticker_bank.pick()
+                                    await _sticker_bank.is_empty()):
+        file_id = await _sticker_bank.pick()
         if file_id:
             prompt = f"{first_name}: {clean}"
             _remember(chat.id, "user", prompt)
@@ -225,7 +238,7 @@ async def on_sticker(update: Update,
     msg = update.message
     if msg is None or msg.sticker is None:
         return
-    _sticker_bank.add(msg.sticker.file_id)
+    await _sticker_bank.add(msg.sticker.file_id)
 
 
 def build_app(token: str) -> Application:
@@ -249,6 +262,7 @@ def main() -> None:
                 os.environ.get("AI_API_BASE_URL",
                                rafael.DEFAULT_API_BASE_URL),
                 os.environ.get("AI_MODEL", rafael.DEFAULT_MODEL))
+    logger.info("memory backend: %s", _memory_store.backend)
     build_app(token).run_polling(allowed_updates=Update.ALL_TYPES)
 
 

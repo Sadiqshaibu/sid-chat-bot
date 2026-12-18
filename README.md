@@ -62,13 +62,15 @@ points/tasks/withdrawals. This one only chats.
 |---|---|
 | `bot.py` | Telegram side (python-telegram-bot v20+, async). |
 | `rafael.py` | The brain: Rafael's personality, AI call, rate limit, trigger rules, repeat tracker. Testable offline. |
-| `memory.py` | Memory of people: visits, last seen, recent topics (JSON file). Testable offline. |
-| `stickers.py` | Sticker bank: file_ids the community sent, 1-in-8 sticker replies, casual-reply guard. Testable offline. |
-| `memory.json` | The memory itself — created at runtime, gitignored, never commit it. |
-| `stickers.json` | The sticker bank itself — created at runtime, gitignored, never commit it. |
+| `brain.py` | The ONE brain: Redis key names + client factory (`REDIS_URL`). Testable offline. |
+| `memory.py` | Memory of people: visits, last seen, recent topics — Redis when given, JSON file fallback. Testable offline. |
+| `stickers.py` | Sticker bank: file_ids the community sent, 1-in-8 sticker replies, casual-reply guard — Redis when given, JSON file fallback. Testable offline. |
+| `memory.json` | The memory itself (JSON fallback only) — created at runtime, gitignored, never commit it. |
+| `stickers.json` | The sticker bank itself (JSON fallback only) — created at runtime, gitignored, never commit it. |
 | `tests/test_rafael.py` | Offline unit tests for the brain (no token, no network). |
 | `tests/test_stickers.py` | Offline unit tests for the sticker bank and sticker decision. |
 | `tests/test_memory.py` | Offline unit tests for the memory store. |
+| `tests/test_brain.py` | Offline unit tests for the Redis brain (fake in-memory Redis). |
 | `requirements.txt` | Python packages for local run. |
 | `deploy/run_all.py` | Launcher for Render: tiny health server + bot subprocess. |
 | `deploy/requirements-deploy.txt` | Packages for Render. |
@@ -165,13 +167,25 @@ see it is alive.
   very busy, Groq itself may block a flood of calls — the bot now
   retries once after waiting (Retry-After header, capped at 60s, or
   20s by default) before answering with its "brain jam" line.
-- **Memory resets on redeploy.** The bot remembers people in
-  `memory.json` on the server's disk, and Render's free tier wipes
-  that disk every time new code is deployed. So after each update,
-  Leon starts with a fresh memory and gets to know everybody again.
-  That is the honest limit of the free setup — a small free database
-  would make the memory permanent, and that is a future step if
-  Sadiq wants it.
+- **One brain — Redis, never resets.** ALL of Leon's memory lives
+  in one permanent Redis store (a Render Key Value instance), set
+  with the `REDIS_URL` env var on the service:
+  - People: key `leon:user:<telegram_user_id>` -> JSON record
+    (first_name, first_seen, last_seen, visits, topics).
+  - Stickers: key `leon:stickers` -> JSON list of sticker file_ids
+    (capped at 50, deduped).
+  - Redis never wipes on redeploy, so from the moment the brain
+    goes live Leon never forgets anybody or any sticker again.
+  - Without `REDIS_URL` the bot falls back to the JSON files
+    (`memory.json`, `stickers.json`) exactly as before — and those
+    still reset on redeploy, because Render's free disk wipes.
+  - Honest note: memory saved BEFORE this change lived only on the
+    old free disk, so it does not carry over. Leon starts fresh on
+    the Redis brain the day it goes live, and from then on nothing
+    resets again. (The "Daddy/oga" fact about Sadiq does not need
+    moving — it is already permanent in the prompt + boss check.)
+  - The bot logs `memory backend: redis` or `memory backend: json
+    file` at startup, so you can see which one it is using.
 
 ## Run it locally (test only)
 
@@ -205,3 +219,7 @@ python -m unittest discover -s tests -v
    you out instead of greeting you again.
 9. Send it some stickers in DM → about 1 in 8 short casual replies
    after that should come back as a sticker instead of text.
+10. With `REDIS_URL` set: chat with it, redeploy the service, then
+    chat again → it should still remember you (same visits, same
+    last topics). Without `REDIS_URL` the memory resets on redeploy
+    — that is the JSON fallback, not a bug.

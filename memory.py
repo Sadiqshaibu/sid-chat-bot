@@ -7,22 +7,27 @@ with, like Ivy does: who came back after a while, what they talked
 about last time. First names and gist topics only — never phone
 numbers, addresses, or anything private.
 
-Storage: memory.json next to this file (gitignored — never commit
-it). On Render's free tier the disk resets on every redeploy, so
-memory restarts when new code is deployed. A small free database
-would make it permanent — a future step, not this one.
+Storage: ONE brain — a Redis store (see brain.py) when a Redis
+client is given: ``leon:user:<telegram_user_id>`` -> JSON record.
+Without Redis, the old JSON file (memory.json next to this file,
+gitignored) is the fallback and behaves exactly as before. On
+Render's free tier the disk resets on every redeploy, so the file
+fallback still forgets — Redis is what makes memory permanent.
 
 Design:
   * One record per Telegram user id: first_name, first_seen,
     last_seen (epoch seconds), visits (number of sessions — a new
     session starts after a gap of RETURN_GAP_SECONDS with no
     message), topics (last few short things the user talked about).
-  * note_visit() updates the record and returns the visit info the
-    prompt needs, including whether this is a return after a gap.
+  * note_visit() is async (the bot is async, and Redis calls are
+    awaited — no blocking calls in the event loop). It updates the
+    record and returns the visit info the prompt needs, including
+    whether this is a return after a gap.
   * memory_line() turns that into one or two short lines for the AI
     system prompt — the bot greets returning friends through the
     prompt, never a hardcoded line.
-  * Missing or corrupt file -> start empty, never crash.
+  * Missing or corrupt data -> start empty, never crash (bad Redis
+    value or bad file, same rule).
 """
 
 from __future__ import annotations
@@ -32,6 +37,8 @@ import logging
 import os
 import re
 import time
+
+from brain import user_key
 
 logger = logging.getLogger("sid-chat-bot.memory")
 
@@ -82,15 +89,29 @@ def clean_topic(text: str) -> str:
 
 
 class MemoryStore:
-    """Per-user memory, persisted as JSON. Never raises on bad disk."""
+    """Per-user memory, in Redis when given, else a JSON file.
 
-    def __init__(self, path: str | None = None) -> None:
+    Never raises on bad storage: a missing/corrupt file or a
+    missing/corrupt Redis value just means an empty record.
+    ``note_visit`` is async in both modes so the bot has one
+    uniform call — the JSON path simply does its sync work inside.
+    """
+
+    def __init__(self, path: str | None = None,
+                 redis_client=None) -> None:
+        self._redis = redis_client
         self.path = path or os.environ.get(
             "MEMORY_PATH",
             os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "memory.json"))
         self._data: dict[str, dict] = {}
-        self._load()
+        if self._redis is None:
+            self._load()
+
+    @property
+    def backend(self) -> str:
+        """'redis' or 'json file' — what this store is saving to."""
+        return "redis" if self._redis is not None else "json file"
 
     def _load(self) -> None:
         try:
@@ -116,19 +137,24 @@ class MemoryStore:
             logger.warning("Could not save memory file %s (%s)",
                            self.path, exc)
 
-    def note_visit(self, user_id: int, first_name: str,
-                   text: str, now: float | None = None) -> dict:
-        """Record a message from a user; return the visit info.
+    def _load_record(self, raw) -> dict | None:
+        """Parse one stored record; None when missing/corrupt."""
+        if raw is None:
+            return None
+        try:
+            rec = json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+        return rec if isinstance(rec, dict) else None
 
-        The returned dict has: user_id, first_name, visits,
-        is_returning (True when the last message was more than
-        RETURN_GAP_SECONDS ago), gap_seconds, topics (all stored
-        topics, oldest first) and previous_topics (topics from
-        before this message — what the user talked about last time).
+    def _apply_visit(self, rec: dict | None, user_id: int,
+                     first_name: str, text: str,
+                     now: float) -> tuple[dict, dict]:
+        """Update a record dict; return (record, visit info).
+
+        Pure record logic, shared by both backends — the backends
+        only differ in where the record is loaded from and saved to.
         """
-        now = time.time() if now is None else now
-        key = str(user_id)
-        rec = self._data.get(key)
         if rec is None:
             rec = {
                 "first_name": first_name or "friend",
@@ -154,9 +180,7 @@ class MemoryStore:
                       or previous_topics[-1].lower() != topic.lower()):
             rec["topics"] = (previous_topics + [topic])[-MAX_TOPICS:]
 
-        self._data[key] = rec
-        self._save()
-        return {
+        return rec, {
             "user_id": user_id,
             "first_name": rec["first_name"],
             "visits": rec["visits"],
@@ -167,6 +191,41 @@ class MemoryStore:
             "first_seen": rec["first_seen"],
             "last_seen": rec["last_seen"],
         }
+
+    async def note_visit(self, user_id: int, first_name: str,
+                         text: str, now: float | None = None) -> dict:
+        """Record a message from a user; return the visit info.
+
+        The returned dict has: user_id, first_name, visits,
+        is_returning (True when the last message was more than
+        RETURN_GAP_SECONDS ago), gap_seconds, topics (all stored
+        topics, oldest first) and previous_topics (topics from
+        before this message — what the user talked about last time).
+        """
+        now = time.time() if now is None else now
+        if self._redis is not None:
+            key = user_key(user_id)
+            try:
+                raw = await self._redis.get(key)
+            except Exception as exc:
+                logger.warning("Redis GET %s failed (%s); "
+                               "treating as a new record", key, exc)
+                raw = None
+            rec, visit = self._apply_visit(
+                self._load_record(raw), user_id, first_name, text, now)
+            try:
+                await self._redis.set(key, json.dumps(
+                    rec, ensure_ascii=False))
+            except Exception as exc:
+                logger.warning("Redis SET %s failed (%s)", key, exc)
+            return visit
+
+        key = str(user_id)
+        rec, visit = self._apply_visit(
+            self._data.get(key), user_id, first_name, text, now)
+        self._data[key] = rec
+        self._save()
+        return visit
 
     def memory_line(self, visit: dict | None) -> str:
         """One or two short lines for the AI prompt, or '' for a new user.

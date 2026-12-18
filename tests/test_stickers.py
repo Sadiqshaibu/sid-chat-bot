@@ -26,29 +26,29 @@ def _bank_in(tmpdir):
     return stickers.StickerBank(path=os.path.join(tmpdir, "stickers.json"))
 
 
-class TestStickerBank(unittest.TestCase):
-    def test_round_trip(self):
+class TestStickerBank(unittest.IsolatedAsyncioTestCase):
+    async def test_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
             bank = _bank_in(tmp)
-            self.assertTrue(bank.add("CAACabc123"))
-            self.assertTrue(bank.add("CAACdef456"))
+            self.assertTrue(await bank.add("CAACabc123"))
+            self.assertTrue(await bank.add("CAACdef456"))
             # A fresh bank on the same file sees both stickers.
             bank2 = _bank_in(tmp)
             self.assertEqual(len(bank2), 2)
-            self.assertIsNotNone(bank2.pick(random.Random(0)))
+            self.assertIsNotNone(await bank2.pick(random.Random(0)))
 
-    def test_dedup(self):
+    async def test_dedup(self):
         with tempfile.TemporaryDirectory() as tmp:
             bank = _bank_in(tmp)
-            self.assertTrue(bank.add("CAACabc123"))
-            self.assertFalse(bank.add("CAACabc123"))
+            self.assertTrue(await bank.add("CAACabc123"))
+            self.assertFalse(await bank.add("CAACabc123"))
             self.assertEqual(len(bank), 1)
 
-    def test_cap_50_drops_oldest(self):
+    async def test_cap_50_drops_oldest(self):
         with tempfile.TemporaryDirectory() as tmp:
             bank = _bank_in(tmp)
             for i in range(55):
-                bank.add(f"sticker-{i:02d}")
+                await bank.add(f"sticker-{i:02d}")
             self.assertEqual(len(bank), 50)
             # Oldest five dropped, newest kept.
             self.assertNotIn("sticker-00", bank._ids)
@@ -56,28 +56,28 @@ class TestStickerBank(unittest.TestCase):
             self.assertIn("sticker-05", bank._ids)
             self.assertIn("sticker-54", bank._ids)
 
-    def test_missing_file_starts_empty(self):
+    async def test_missing_file_starts_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
             bank = _bank_in(tmp)
             self.assertEqual(len(bank), 0)
-            self.assertIsNone(bank.pick())
-            self.assertTrue(bank.add("CAACabc123"))
+            self.assertIsNone(await bank.pick())
+            self.assertTrue(await bank.add("CAACabc123"))
             self.assertEqual(len(bank), 1)
 
-    def test_corrupt_file_starts_empty(self):
+    async def test_corrupt_file_starts_empty(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "stickers.json")
             with open(path, "w", encoding="utf-8") as f:
                 f.write("{not json at all")
             bank = stickers.StickerBank(path=path)
             self.assertEqual(len(bank), 0)
-            self.assertTrue(bank.add("CAACabc123"))
+            self.assertTrue(await bank.add("CAACabc123"))
 
-    def test_empty_and_bad_values_rejected(self):
+    async def test_empty_and_bad_values_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             bank = _bank_in(tmp)
-            self.assertFalse(bank.add(""))
-            self.assertFalse(bank.add(None))
+            self.assertFalse(await bank.add(""))
+            self.assertFalse(await bank.add(None))
             self.assertEqual(len(bank), 0)
 
 
